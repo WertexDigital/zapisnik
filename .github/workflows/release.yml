@@ -55,6 +55,17 @@ jobs:
             **Windows:** stáhni `Zapisnik_…_x64-setup.exe` a spusť.
 
             Už nainstalovaný Zápisník se aktualizuje sám – při spuštění nabídne novou verzi.
-          releaseDraft: false
+          # nejdřív koncept – zveřejní se až po sestavení Macu i Windows (job publish níže),
+          # jinak by si aplikace stáhla latest.json jen s jednou platformou
+          releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Zveřejnit vydání
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "${{ github.ref_name }}" --repo "${{ github.repository }}" --draft=false --latest
