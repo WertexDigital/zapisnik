@@ -43,6 +43,15 @@ window.ZSelfTest = async () => {
     document.querySelector('#quiz [data-a=close]')?.click();
     A.toggleFavorite('Test A.md');
     log(document.querySelector('#sb-list .ric.fav') != null, 'oblíbené');
+    { // prohlížení fotky: sevření dvěma prsty nad obrázkem v poznámce ho otevře a přiblíží
+      const withImg = A.LIB.notes.find((r) => /!\[\[[^\]]+\.(jpe?g|png)/i.test(A.LIB.texts[r]));
+      await A.setMode('read'); await A.open(withImg); await wait(1000);
+      const im = document.querySelector('#doc img'), r = im?.getBoundingClientRect();
+      const ev = new WheelEvent('wheel', { deltaY: -40, ctrlKey: true, clientX: r.left + 20, clientY: r.top + 20, bubbles: true, cancelable: true });
+      im?.dispatchEvent(ev);
+      log(window.ZViewer.isOpen && window.ZViewer.scale > 1.3 && ev.defaultPrevented, `přiblížení fotky (${window.ZViewer.scale.toFixed(2)}×)`);
+      window.ZViewer.close();
+    }
     { // export celého sešitu do ZIPu a import zpět do nové složky
       const zip = A.LIB.root.replace(/[\\/]$/, '') + '.selftest.zip';
       const n = await T.core.invoke('export_zip', { dir: A.LIB.root, dest: zip });

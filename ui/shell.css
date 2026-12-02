@@ -146,3 +146,18 @@ body[data-mode="edit"] #content { overflow: hidden; }
 @media print { #sidebar, #inspector, #topbar, #title-bar, #update-bar { display: none !important; } #app { display: block; height: auto; } #content { overflow: visible; } html, body { overflow: visible !important; height: auto; } }
 
 .os-win :root, .os-win { --top-h: 46px; }
+
+/* prohlížení obrázků (viewer.js) */
+#doc img { cursor: zoom-in; }
+#doc a img { cursor: pointer; }
+.iv { position: fixed; inset: 0; z-index: 500; display: flex; align-items: center; justify-content: center; overflow: hidden;
+  background: rgba(10,10,12,.92); animation: iv-in .15s ease-out; touch-action: none; user-select: none; -webkit-user-select: none; }
+@keyframes iv-in { from { opacity: 0; } }
+.iv-img { max-width: 94vw; max-height: 90vh; object-fit: contain; transform-origin: center; border-radius: 6px; cursor: zoom-in; will-change: transform; }
+.iv.zoomed .iv-img { cursor: grab; border-radius: 0; }
+.iv.dragging .iv-img { cursor: grabbing; }
+.iv-close { position: absolute; top: 14px; right: 16px; width: 34px; height: 34px; border-radius: 50%; border: 0; cursor: pointer;
+  background: rgba(0,0,0,.55); color: #fff; font: 600 15px -apple-system, "Segoe UI", sans-serif; box-shadow: 0 0 0 1px rgba(255,255,255,.25); }
+.iv-close:hover { background: rgba(0,0,0,.75); }
+.iv-hint { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); padding: 6px 12px; border-radius: 999px;
+  background: rgba(0,0,0,.7); color: rgba(255,255,255,.9); font: 500 12px -apple-system, "Segoe UI", sans-serif; white-space: nowrap; pointer-events: none; }
