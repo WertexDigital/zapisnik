@@ -306,11 +306,22 @@ fn not_found() -> http::Response<Vec<u8>> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    // okno se otevře ve stejné velikosti a na stejném místě, kde bylo naposledy
+    // (ne při automatických testech, ty okno schovávají mimo obrazovku)
+    if std::env::var("ZAPISNIK_SELFTEST").is_err() {
+        use tauri_plugin_window_state::StateFlags;
+        builder = builder.plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED | StateFlags::FULLSCREEN)
+                .build(),
+        );
+    }
+    builder
         .manage(Root(Mutex::new(PathBuf::from(default_root()))))
         // zapisnik://localhost/<cesta v poznámkách> (na Windows http://zapisnik.localhost/…)
         .register_uri_scheme_protocol("zapisnik", |ctx, req| {

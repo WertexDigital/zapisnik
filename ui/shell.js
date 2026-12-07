@@ -579,7 +579,12 @@ function updateTocActive() {
     box.scrollTo({ top: box.scrollTop + (r.top - b.top) - box.clientHeight / 2 + r.height / 2, behavior: 'smooth' });
   }
 }
-const scheduleTocActive = () => { if (!tocRaf) tocRaf = requestAnimationFrame(updateTocActive); };
+// requestAnimationFrame se v okně na pozadí nevolá, proto ještě záložní časovač
+const scheduleTocActive = () => {
+  if (tocRaf) return;
+  tocRaf = requestAnimationFrame(updateTocActive);
+  setTimeout(() => { if (tocRaf) { cancelAnimationFrame(tocRaf); updateTocActive(); } }, 150);
+};
 document.addEventListener('scroll', (e) => {
   const t = e.target;
   if (t && t.nodeType === 1 && (t.id === 'content' || t.classList.contains('cm-scroller'))) { scheduleTocActive(); notePos(); }
@@ -610,7 +615,7 @@ function notePos() {
   }
   posPending = { rel, pos };
   clearTimeout(posTimer);
-  posTimer = setTimeout(savePos, 500);
+  posTimer = setTimeout(savePos, 250);
 }
 function savePos() {
   clearTimeout(posTimer);
@@ -891,7 +896,8 @@ function wire() {
     }, 400);
   });
   window.addEventListener('blur', () => { flushEditor().then(saveNow); });
-  T.window.getCurrentWindow().onCloseRequested(async () => { await flushEditor(); await saveNow(); }).catch(() => {});
+  T.window.getCurrentWindow().onCloseRequested(async () => { notePos(); savePos(); await flushEditor(); await saveNow(); }).catch(() => {});
+  addEventListener('pagehide', () => { notePos(); savePos(); });
 }
 
 // ---------------------------------------------------------------- start

@@ -22,30 +22,32 @@ window.ZSelfTest = async () => {
     const img = await new Promise((res) => { const i = new Image(); i.onload = () => res(i.naturalWidth); i.onerror = () => res(0); const imgRel = A.LIB.all.find((r) => /\.(jpe?g|png)$/i.test(r)) || ''; i.src = window.LOCAL_BASE + imgRel.split('/').map(encodeURIComponent).join('/'); });
     log(img > 0, `obrázky přes zapisnik:// (${img}px)`);
     { // obsah v pravém panelu sleduje, kterou sekci právě čteš, a sám se posouvá
+      // (skryté testovací okno neposílá události posouvání samo, proto je vyvoláme)
+      const scrolled = (el) => el.dispatchEvent(new Event('scroll'));
       const heads = (r) => (A.LIB.texts[r].match(/^#{1,6}\s/gm) || []).length;
       const long = [...A.LIB.notes].sort((a, b) => heads(b) - heads(a))[0];
       await A.setMode('read'); await A.open(long); await wait(1000);
       const c = document.getElementById('content'), ins = document.getElementById('inspector');
       const items = [...document.querySelectorAll('#insp-body .toc')];
       const k = Math.floor(items.length * 0.8), want = items[k]?.dataset.h || '';
-      window.scrollToHeading(want); await wait(900);
+      window.scrollToHeading(want); scrolled(c); await wait(900);
       const act = document.querySelector('#insp-body .toc.active');
       log(act === items[k], `čtení: aktivní sekce v obsahu (${items.indexOf(act)} = ${k} z ${items.length})`);
       const ar = act?.getBoundingClientRect(), ir = ins.getBoundingClientRect();
       log(!!ar && ar.top >= ir.top && ar.bottom <= ir.bottom, `obsah se posunul k aktivní sekci (panel ${ins.scrollTop}px)`);
       { // zapamatované místo: odejít na jinou poznámku a vrátit se
         const other = A.LIB.notes.find((r) => r !== long);
-        c.scrollTop += 37; await wait(900);
+        c.scrollTop += 37; scrolled(c); await wait(600);
         const before = c.scrollTop;
         await A.open(other); await wait(500); await A.open(long); await wait(1300);
         log(Math.abs(c.scrollTop - before) < 3, `pamatuje si místo čtení (${Math.round(c.scrollTop)} ≈ ${Math.round(before)})`);
       }
-      c.scrollTop = 0; await wait(300);
+      c.scrollTop = 0; scrolled(c); await wait(600);
       const first = document.querySelector('#insp-body .toc.active');
       log(!first || items.indexOf(first) <= 1, 'nahoře je aktivní začátek');
       await A.setMode('edit'); await wait(1000);
       const k2 = Math.floor(items.length * 0.5), want2 = document.querySelectorAll('#insp-body .toc')[k2]?.dataset.h || '';
-      window.ZE.scrollToHeading(want2); await wait(600);
+      window.ZE.scrollToHeading(want2); scrolled(document.querySelector('.cm-scroller')); await wait(600);
       const act2 = document.querySelector('#insp-body .toc.active');
       log(act2?.dataset.h === want2, `psaní: aktivní sekce v obsahu (${act2?.dataset.h} = ${want2})`);
       await A.setMode('read'); await wait(500);
