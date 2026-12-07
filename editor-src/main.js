@@ -356,6 +356,29 @@ ZE.scrollToHeading = (text) => {
   }
 };
 
+// Pořadí nadpisu (ve stejném výčtu jako obsah v pravém panelu), u kterého právě je čtení:
+// poslední nadpis nad hranou `edge` px pod horním okrajem editoru. -1 = ještě před prvním.
+ZE.activeHeading = (edge = 90) => {
+  if (!view) return -1;
+  const doc = view.state.doc;
+  const box = view.scrollDOM.getBoundingClientRect();
+  const atEnd = view.scrollDOM.scrollTop + view.scrollDOM.clientHeight >= view.scrollDOM.scrollHeight - 2;
+  let start = 1, idx = -1, active = -1, inCode = false;
+  if (doc.line(1).text.startsWith('---')) {
+    for (let i = 2; i <= doc.lines; i++) if (doc.line(i).text.startsWith('---')) { start = i + 1; break; }
+  }
+  for (let i = start; i <= doc.lines; i++) {
+    const l = doc.line(i);
+    if (l.text.startsWith('```')) { inCode = !inCode; continue; }
+    if (inCode || !/^#{1,6}\s+.+$/.test(l.text)) continue;
+    idx++;
+    const top = view.documentTop + view.lineBlockAt(l.from).top;
+    if (top <= box.top + edge || (atEnd && top < box.bottom)) active = idx;
+    else break;
+  }
+  return active;
+};
+
 // ---------- kresby
 
 ZE.openDrawing = openDrawing;

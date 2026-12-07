@@ -115,7 +115,9 @@ async function open(rel, heading = null, record = true) {
   LS.set('recent', S.recent);
   for (let d = dirname(rel); d; d = dirname(d)) S.expanded.add(d);
   renderChrome();
-  await reshow(heading);
+  const pos = heading ? null : savedPos(rel);
+  await reshow(heading || (S.mode === 'edit' && pos?.h ? pos.h : null));
+  if (pos && S.mode === 'read') restoreRead(pos);
 }
 async function reshow(heading = null) {
   window.setMode(S.mode);
@@ -506,6 +508,9 @@ function renderSidebar() {
   list.scrollTop = st;
   $('#sb-count').textContent = `${LIB.notes.length} poznámek`;
 }
+const TOC_EDGE = 90; // px pod horním okrajem, kde „začíná“ čtená sekce
+const tocKey = (s) => fold(s.replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, '$2').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')).replace(/[^\p{L}\p{N}]+/gu, '');
+let tocMap = null, tocActive = -2, tocRaf = 0;
 let inspTimer = null;
 const scheduleInspector = () => { clearTimeout(inspTimer); inspTimer = setTimeout(renderInspector, 400); };
 function renderInspector() {
@@ -523,7 +528,127 @@ function renderInspector() {
   const backs = S.current ? LIB.backlinks(S.current) : [];
   el.innerHTML = `<div class="sec">Obsah</div>${hs.length ? hs.map((h) => `<div class="toc l${h.level - min}" data-h="${esc(h.text)}">${esc(h.text.replace(/[*`=]/g, ''))}</div>`).join('') : '<div class="muted-row">Bez nadpisů</div>'}
     <div class="sec">Odkazuje sem (${backs.length})</div>${backs.length ? backs.map((r) => `<div class="blink" data-rel="${esc(r)}">${icon('link')}<span>${esc(titleOf(r))}</span></div>`).join('') : '<div class="muted-row">Zatím nic</div>'}`;
+  tocMap = null; tocActive = -2;
+  updateTocActive();
+  setTimeout(scheduleTocActive, 250); // po přepnutí režimu se editor/čtení vykreslí až o chvíli později
 }
+
+// ---------------------------------------------------------------- obsah sleduje čtení (zvýraznění aktuální sekce)
+// položka obsahu → vykreslený nadpis v #doc (postupně, aby se stejné názvy nespletly)
+function buildTocMap() {
+  const items = [...document.querySelectorAll('#insp-body .toc')];
+  const hs = [...document.querySelectorAll('#doc h1,#doc h2,#doc h3,#doc h4,#doc h5,#doc h6')].filter((h) => !h.closest('.embed-note'));
+  let j = 0;
+  return items.map((it) => {
+    const want = tocKey(it.dataset.h);
+    for (let k = j; k < hs.length; k++) {
+      const got = tocKey(hs[k].textContent);
+      if (got === want || (want && got.startsWith(want))) { j = k + 1; return hs[k]; }
+    }
+    return null;
+  });
+}
+function activeInRead() {
+  const c = $('#content');
+  if (!c) return -1;
+  if (!tocMap) tocMap = buildTocMap();
+  const box = c.getBoundingClientRect();
+  const atEnd = c.scrollTop + c.clientHeight >= c.scrollHeight - 2;
+  let active = -1;
+  tocMap.forEach((h, i) => {
+    if (!h) return;
+    const top = h.getBoundingClientRect().top;
+    if (top <= box.top + TOC_EDGE || (atEnd && top < box.bottom)) active = i;
+  });
+  return active;
+}
+function updateTocActive() {
+  tocRaf = 0;
+  if (!S.inspector) return;
+  const items = document.querySelectorAll('#insp-body .toc');
+  if (!items.length) return;
+  const i = S.mode === 'edit' ? (window.ZE?.activeHeading?.(TOC_EDGE) ?? -1) : activeInRead();
+  if (i === tocActive) return;
+  tocActive = i;
+  items.forEach((it, k) => it.classList.toggle('active', k === i));
+  const it = items[i], box = $('#inspector');
+  if (!it || !box || box.matches(':hover')) return;
+  // posunout panel, jen když aktivní položka vyjede z viditelné části
+  const r = it.getBoundingClientRect(), b = box.getBoundingClientRect(), pad = 60;
+  if (r.top < b.top + pad || r.bottom > b.bottom - pad) {
+    box.scrollTo({ top: box.scrollTop + (r.top - b.top) - box.clientHeight / 2 + r.height / 2, behavior: 'smooth' });
+  }
+}
+const scheduleTocActive = () => { if (!tocRaf) tocRaf = requestAnimationFrame(updateTocActive); };
+document.addEventListener('scroll', (e) => {
+  const t = e.target;
+  if (t && t.nodeType === 1 && (t.id === 'content' || t.classList.contains('cm-scroller'))) { scheduleTocActive(); notePos(); }
+}, { capture: true, passive: true });
+
+// ---------------------------------------------------------------- zapamatované místo čtení (sekce, kde jsi skončil)
+// z.readpos = { "cesta/poznámka.md": { h: "text nadpisu", n: pořadí stejného nadpisu, o: px pod nadpisem } | { y: px } }
+let posTimer = null, posPending = null;
+const docHeadings = () => [...document.querySelectorAll('#doc h1,#doc h2,#doc h3,#doc h4,#doc h5,#doc h6')].filter((h) => !h.closest('.embed-note'));
+function notePos() {
+  const rel = S.current;
+  if (!rel || restoring) return;
+  let pos = null;
+  if (S.mode === 'edit') {
+    const i = window.ZE?.activeHeading?.(TOC_EDGE) ?? -1;
+    const it = document.querySelectorAll('#insp-body .toc')[i];
+    if (it) pos = { h: it.dataset.h, n: 0, o: 0 };
+  } else {
+    const c = $('#content'), top = c.getBoundingClientRect().top;
+    const hs = docHeadings();
+    let h = null;
+    for (const e of hs) { if (e.getBoundingClientRect().top <= top + TOC_EDGE) h = e; else break; }
+    if (h) {
+      const key = tocKey(h.textContent);
+      const n = hs.filter((e) => tocKey(e.textContent) === key).indexOf(h);
+      pos = { h: h.textContent, n, o: Math.round(top - h.getBoundingClientRect().top) };
+    } else if (c.scrollTop > 0) pos = { y: Math.round(c.scrollTop) };
+  }
+  posPending = { rel, pos };
+  clearTimeout(posTimer);
+  posTimer = setTimeout(savePos, 500);
+}
+function savePos() {
+  clearTimeout(posTimer);
+  if (!posPending) return;
+  const { rel, pos } = posPending; posPending = null;
+  const all = LS.get('readpos', {});
+  delete all[rel];
+  if (pos) all[rel] = pos;
+  const keys = Object.keys(all);
+  for (const k of keys.slice(0, Math.max(0, keys.length - 300))) delete all[k];
+  LS.set('readpos', all);
+}
+const savedPos = (rel) => LS.get('readpos', {})[rel] || null;
+// v režimu Číst: posunout na uložený nadpis (+ odsazení); obrázky a diagramy se načítají později, tak to ještě dvakrát dorovná
+let restoring = false;
+function restoreRead(pos) {
+  const c = $('#content');
+  if (!pos || !c) return;
+  const place = () => {
+    if (pos.h == null) return (c.scrollTop = pos.y || 0);
+    const key = tocKey(pos.h);
+    const same = docHeadings().filter((e) => tocKey(e.textContent) === key || (key && tocKey(e.textContent).startsWith(key)));
+    const h = same[pos.n] || same[0];
+    if (h) c.scrollTop += h.getBoundingClientRect().top - c.getBoundingClientRect().top + (pos.o || 0);
+    return c.scrollTop;
+  };
+  const rel = S.current;
+  restoring = true;
+  let set = place();
+  setTimeout(() => { restoring = false; }, 50);
+  for (const ms of [300, 1000]) setTimeout(() => {
+    if (S.current !== rel || S.mode !== 'read' || Math.abs(c.scrollTop - set) > 2) return; // mezitím posunul sám
+    restoring = true; set = place(); setTimeout(() => { restoring = false; }, 50);
+  }, ms);
+}
+addEventListener('resize', scheduleTocActive);
+// nově vykreslená poznámka → mapování obsahu na nadpisy znovu
+new MutationObserver(() => { tocMap = null; tocActive = -2; scheduleTocActive(); }).observe($('#doc'), { childList: true });
 
 // ---------------------------------------------------------------- rychlé otevření, kontextové menu, nastavení
 function quickOpen() {
