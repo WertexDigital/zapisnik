@@ -64,6 +64,21 @@ window.ZSelfTest = async () => {
     await wait(300);
     log((await read('Test A.md')).includes('[[Test C]]'), 'přejmenování opraví odkazy');
     log(A.LIB.backlinks('Test C.md').includes('Test A.md'), 'zpětné odkazy');
+    { // přesun tažením v levém panelu: poznámku chytit a pustit na složku
+      await T.core.invoke('make_dir', { path: A.LIB.abs('Přesun testu') });
+      await A.rescan(); A.renderSidebar(); await wait(100);
+      const src = document.querySelector('#sb-list .row[data-rel="Test C.md"]');
+      const dst = document.querySelector('#sb-list .row[data-dir][data-rel="Přesun testu"]');
+      const dt = new DataTransfer();
+      const fire = (el, type) => el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
+      if (src && dst) { fire(src, 'dragstart'); fire(dst, 'dragenter'); fire(dst, 'dragover'); fire(dst, 'drop'); fire(src, 'dragend'); }
+      await wait(800);
+      log(!!src && !!dst && A.LIB.notes.includes('Přesun testu/Test C.md') && !A.LIB.notes.includes('Test C.md'), 'přesun poznámky tažením do složky');
+      log(A.LIB.backlinks('Přesun testu/Test C.md').includes('Test A.md'), 'odkaz na přesunutou poznámku funguje');
+      await A.moveInto('Přesun testu/Test C.md', '', false);
+      log(A.LIB.notes.includes('Test C.md'), 'přesun zpět do kořene');
+      await T.core.invoke('trash_path', { path: A.LIB.abs('Přesun testu') }); await A.rescan();
+    }
     await A.saveDrawing('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10" height="10"><metadata>{"v":1,"strokes":[],"bg":"none"}</metadata></svg>', null, true, null);
     await wait(500); window.ZE.flush(); await wait(500); await A.saveNow();
     log((await read('Test A.md')).includes('![[Kresba'), 'kresba vložena');

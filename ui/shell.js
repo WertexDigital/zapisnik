@@ -211,15 +211,31 @@ async function newFolder(folderRel = null) {
 async function rename(rel, rawName, isDir) {
   const newName = cleanName(rawName || '');
   if (!newName) return;
-  await flushEditor(); await saveNow();
   const isNote = !isDir && kindOf(rel) === 'note';
   const parent = dirname(rel);
   const newRel = (parent ? parent + '/' : '') + (isNote ? newName + '.md' : newName);
+  await movePath(rel, newRel, isDir, 'Přejmenování se nepovedlo');
+}
+/** Přesune poznámku / soubor / složku do jiné složky (folder = '' je kořen sešitu). */
+async function moveInto(rel, folder, isDir) {
+  if (dirname(rel) === folder) return;
+  if (isDir && (folder === rel || folder.startsWith(rel + '/'))) return dlg.info('Složku nejde přesunout do sebe samé.', 'Přesun se nepovedl');
+  const newRel = (folder ? folder + '/' : '') + basename(rel);
+  if (await invoke('path_exists', { path: LIB.abs(newRel) })) return dlg.info(`Ve složce „${folder ? basename(folder) : 'Poznámky'}“ už je „${basename(rel)}“.`, 'Přesun se nepovedl');
+  if (folder) S.expanded.add(folder);
+  if (isDir) for (const x of [...S.expanded]) if (x === rel || x.startsWith(rel + '/')) { S.expanded.delete(x); S.expanded.add(newRel + x.slice(rel.length)); }
+  LS.set('expanded', [...S.expanded]);
+  await movePath(rel, newRel, isDir, 'Přesun se nepovedl');
+}
+async function movePath(rel, newRel, isDir, failTitle) {
   if (newRel === rel) return;
+  await flushEditor(); await saveNow();
+  const isNote = !isDir && kindOf(rel) === 'note';
+  const newName = isNote ? titleOf(newRel) : basename(newRel);
   const oldTitle = titleOf(rel);
   const baseUnique = !isDir && LIB.notes.filter((r) => titleOf(r).toLowerCase() === oldTitle.toLowerCase()).length === 1;
   try { await invoke('rename_path', { from: LIB.abs(rel), to: LIB.abs(newRel) }); }
-  catch (e) { return dlg.info(String(e), 'Přejmenování se nepovedlo'); }
+  catch (e) { return dlg.info(String(e), failTitle); }
   // oprava odkazů ve všech poznámkách
   const reps = [];
   if (isDir) reps.push(['[[' + rel + '/', '[[' + newRel + '/']);
@@ -468,7 +484,7 @@ function renderChrome() {
 function row(rel, name, ic, extra = '', depth = 0, isDir = false, open = false) {
   const active = rel === S.current ? ' active' : '';
   const pad = 10 + depth * 14;
-  return `<div class="row${active}${isDir ? ' dir' : ''}" data-rel="${esc(rel)}"${isDir ? ' data-dir="1"' : ''} style="padding-left:${pad}px" title="${esc(name)}">
+  return `<div class="row${active}${isDir ? ' dir' : ''}" draggable="true" data-rel="${esc(rel)}"${isDir ? ' data-dir="1"' : ''} style="padding-left:${pad}px" title="${esc(name)}">
     ${isDir ? `<span class="chev${open ? ' open' : ''}">${icon('chev')}</span>` : '<span class="chev-space"></span>'}
     <span class="ric">${icon(ic)}</span><span class="rname">${esc(name)}</span>${extra}</div>`;
 }
@@ -806,6 +822,71 @@ async function checkUpdates(manual = false) {
   }
 }
 
+// ---------------------------------------------------------------- přesouvání tažením v postranním panelu
+/** Poznámku nebo složku jde chytit a pustit na složku (přesune se do ní),
+ *  na poznámku (přesune se vedle ní) nebo na prázdné místo dole (kořen sešitu). */
+function wireTreeDrag() {
+  const list = $('#sb-list');
+  let drag = null, target = null, openTimer = null;
+  // kam by se položka přesunula při puštění nad tímto místem (null = nejde)
+  const folderAt = (el) => {
+    const r = el.closest('.row[data-rel]');
+    if (!r) return el.closest('#sb-list') ? '' : null;
+    return r.dataset.dir ? r.dataset.rel : dirname(r.dataset.rel);
+  };
+  const allowed = (folder) => folder != null && drag && dirname(drag.rel) !== folder
+    && !(drag.isDir && (folder === drag.rel || folder.startsWith(drag.rel + '/')));
+  const mark = (folder) => {
+    if (folder === target) return;
+    target = folder;
+    list.querySelectorAll('.drop-into').forEach((x) => x.classList.remove('drop-into'));
+    list.classList.toggle('drop-root', folder === '');
+    if (folder) list.querySelector(`.row[data-dir][data-rel="${CSS.escape(folder)}"]`)?.classList.add('drop-into');
+  };
+  const end = () => {
+    clearTimeout(openTimer); openTimer = null;
+    list.querySelectorAll('.dragging').forEach((x) => x.classList.remove('dragging'));
+    mark(null); drag = null;
+  };
+  list.addEventListener('dragstart', (e) => {
+    const r = e.target.closest?.('.row[data-rel]');
+    if (!r || S.search.trim()) { e.preventDefault(); return; }
+    drag = { rel: r.dataset.rel, isDir: !!r.dataset.dir };
+    r.classList.add('dragging');
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      // puštěním poznámky do editoru vznikne odkaz na ni
+      e.dataTransfer.setData('text/plain', drag.isDir ? basename(drag.rel) : `[[${titleOf(drag.rel)}]]`);
+    }
+  });
+  list.addEventListener('dragover', (e) => {
+    if (!drag) return;
+    const folder = folderAt(e.target);
+    if (!allowed(folder)) { mark(null); if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'; return; }
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    if (folder !== target) {
+      clearTimeout(openTimer);
+      // podržení nad zavřenou složkou ji otevře
+      const over = e.target.closest('.row[data-dir]');
+      if (over && !S.expanded.has(over.dataset.rel)) {
+        const rel = over.dataset.rel;
+        openTimer = setTimeout(() => { S.expanded.add(rel); LS.set('expanded', [...S.expanded]); const t = target; renderSidebar(); target = null; mark(t); list.querySelector(`.row[data-rel="${CSS.escape(drag?.rel ?? '')}"]`)?.classList.add('dragging'); }, 650);
+      }
+    }
+    mark(folder);
+  });
+  list.addEventListener('dragleave', (e) => { if (!list.contains(e.relatedTarget)) { clearTimeout(openTimer); mark(null); } });
+  list.addEventListener('drop', (e) => {
+    if (!drag) return;
+    e.preventDefault();
+    const folder = folderAt(e.target), d = drag, ok = allowed(folder);
+    end();
+    if (ok) moveInto(d.rel, folder, d.isDir);
+  });
+  list.addEventListener('dragend', end);
+}
+
 // ---------------------------------------------------------------- události rozhraní
 function wire() {
   $('#sb-list').addEventListener('click', (e) => {
@@ -823,6 +904,7 @@ function wire() {
     if (r) treeMenu(e, r.dataset.rel, !!r.dataset.dir);
     else contextMenu(e.clientX, e.clientY, [{ label: 'Nová poznámka', run: () => newNote('') }, { label: 'Nová složka…', run: () => newFolder('') }]);
   });
+  wireTreeDrag();
   const search = $('#search');
   search.addEventListener('input', () => { S.search = search.value; renderSidebar(); });
   search.addEventListener('keydown', (e) => { if (e.key === 'Escape') { search.value = ''; S.search = ''; renderSidebar(); search.blur(); } });
@@ -935,5 +1017,5 @@ Zápisník je jednoduchý sešit na poznámky. Každá poznámka je obyčejný s
 `;
 
 // pro testy
-window.ZApp = { S, get LIB() { return LIB; }, open, setMode, newNote, rename, remove, saveDrawing, setPercent, toggleFavorite, quickOpen, openSettings, rescan, saveNow, flushEditor };
+window.ZApp = { S, get LIB() { return LIB; }, open, setMode, newNote, rename, moveInto, renderSidebar, remove, saveDrawing, setPercent, toggleFavorite, quickOpen, openSettings, rescan, saveNow, flushEditor };
 })();
