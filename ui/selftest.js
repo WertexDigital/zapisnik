@@ -4,6 +4,12 @@ window.ZSelfTest = async () => {
   const out = [];
   const log = (ok, name) => out.push((ok ? 'OK   ' : 'FAIL ') + name);
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // napodobí přetažení řádku v levém panelu; at = kde na cílovém řádku pustit (0 horní okraj … 1 spodní)
+  const dragRow = (src, dst, at) => {
+    const dt = new DataTransfer(), b = dst.getBoundingClientRect();
+    const fire = (el, type) => el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: b.left + 20, clientY: b.top + b.height * at }));
+    fire(src, 'dragstart'); fire(dst, 'dragenter'); fire(dst, 'dragover'); fire(dst, 'drop'); fire(src, 'dragend');
+  };
   const read = (rel) => T.core.invoke('read_text', { path: A.LIB.abs(rel) }).catch(() => '');
   try {
     log(A.LIB.notes.length > 100, `index načten (${A.LIB.notes.length} poznámek)`);
@@ -69,15 +75,29 @@ window.ZSelfTest = async () => {
       await A.rescan(); A.renderSidebar(); await wait(100);
       const src = document.querySelector('#sb-list .row[data-rel="Test C.md"]');
       const dst = document.querySelector('#sb-list .row[data-dir][data-rel="Přesun testu"]');
-      const dt = new DataTransfer();
-      const fire = (el, type) => el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
-      if (src && dst) { fire(src, 'dragstart'); fire(dst, 'dragenter'); fire(dst, 'dragover'); fire(dst, 'drop'); fire(src, 'dragend'); }
+      if (src && dst) dragRow(src, dst, 0.5);
       await wait(800);
       log(!!src && !!dst && A.LIB.notes.includes('Přesun testu/Test C.md') && !A.LIB.notes.includes('Test C.md'), 'přesun poznámky tažením do složky');
       log(A.LIB.backlinks('Přesun testu/Test C.md').includes('Test A.md'), 'odkaz na přesunutou poznámku funguje');
       await A.moveInto('Přesun testu/Test C.md', '', false);
       log(A.LIB.notes.includes('Test C.md'), 'přesun zpět do kořene');
       await T.core.invoke('trash_path', { path: A.LIB.abs('Přesun testu') }); await A.rescan();
+    }
+    { // vlastní pořadí: složku chytit a pustit na horní okraj jiné → bude nad ní
+      const saved = JSON.stringify(A.S.order);
+      for (const n of ['Řazení A', 'Řazení B']) await T.core.invoke('make_dir', { path: A.LIB.abs('Řadicí test/' + n) });
+      A.S.expanded.add('Řadicí test'); await A.rescan(); A.renderSidebar(); await wait(100);
+      const rowOf = (rel) => document.querySelector(`#sb-list .row[data-tree][data-rel="${CSS.escape(rel)}"]`);
+      const names = () => [...document.querySelectorAll('#sb-list .row[data-tree]')].map((r) => r.dataset.rel).filter((r) => r.startsWith('Řadicí test/'));
+      const before = names().join(',');
+      if (rowOf('Řadicí test/Řazení B') && rowOf('Řadicí test/Řazení A')) dragRow(rowOf('Řadicí test/Řazení B'), rowOf('Řadicí test/Řazení A'), 0.1);
+      await wait(300);
+      log(before === 'Řadicí test/Řazení A,Řadicí test/Řazení B' && names().join(',') === 'Řadicí test/Řazení B,Řadicí test/Řazení A', `řazení složek tažením (${names().map((x) => x.split('/').pop()).join(', ')})`);
+      await A.rename('Řadicí test/Řazení B', 'Řazení C', true); await wait(200);
+      log(names().join(',') === 'Řadicí test/Řazení C,Řadicí test/Řazení A', 'pořadí vydrží přejmenování');
+      await T.core.invoke('trash_path', { path: A.LIB.abs('Řadicí test') });
+      A.S.order = JSON.parse(saved); localStorage.setItem('z.order', saved); A.S.expanded.delete('Řadicí test');
+      await A.rescan();
     }
     await A.saveDrawing('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10" height="10"><metadata>{"v":1,"strokes":[],"bg":"none"}</metadata></svg>', null, true, null);
     await wait(500); window.ZE.flush(); await wait(500); await A.saveNow();
@@ -87,6 +107,14 @@ window.ZSelfTest = async () => {
     document.querySelector('#quiz [data-a=show]')?.click(); document.querySelector('#quiz [data-a=good]')?.click();
     log(/100 %/.test(document.querySelector('#quiz .quiz-score')?.textContent || ''), 'zkoušení');
     document.querySelector('#quiz [data-a=close]')?.click();
+    { // „Umím“: tlačítko nahoře → zelená fajfka u názvu v levém panelu
+      await A.open('Test A.md'); await wait(200);
+      document.querySelector('#btn-known')?.click(); await wait(100);
+      const mark = () => document.querySelector('#sb-list .row[data-rel="Test A.md"] .known-mark');
+      log(document.querySelector('#btn-known.known-on') != null && mark() != null, 'umím: fajfka v levém panelu');
+      document.querySelector('#btn-known')?.click(); await wait(100);
+      log(mark() == null && A.S.known.length === 0, 'umím: zrušení');
+    }
     A.toggleFavorite('Test A.md');
     log(document.querySelector('#sb-list .ric.fav') != null, 'oblíbené');
     { // prohlížení fotky: sevření dvěma prsty nad obrázkem v poznámce ho otevře a přiblíží

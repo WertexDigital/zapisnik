@@ -27,7 +27,7 @@ const ICONS = {
   note: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/>',
   pdf: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>',
   folder: '<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/>',
-  chev: '<path d="m9 18 6-6-6-6"/>', clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  chev: '<path d="m9 18 6-6-6-6"/>', known: '<circle cx="12" cy="12" r="9.5"/><path d="m8 12.4 2.7 2.7L16.2 9.6"/>', clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   newnote: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>', newfolder: '<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6M9 13h6"/>',
   cal: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>', link: '<path d="M9 14 4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>',
   read: '<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>', write: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
@@ -37,8 +37,10 @@ const ICONS = {
 let LIB = null;
 const S = {
   current: null, text: '', mode: 'read', back: [], fwd: [], dirty: false, timer: null,
-  favorites: LS.get('favorites', []), recent: LS.get('recent', []), inspector: LS.get('inspector', true), sidebar: true,
+  favorites: LS.get('favorites', []), known: LS.get('known', []), recent: LS.get('recent', []), inspector: LS.get('inspector', true), sidebar: true,
   focus: false, search: '', expanded: new Set(LS.get('expanded', [])), ready: false,
+  // vlastní pořadí v levém panelu: { 'složka': ['název', …] } ('' = kořen sešitu)
+  order: LS.get('order', {}),
 };
 const DEFAULT_SETTINGS = { fontBody: 'system', fontHeading: 'same', fontSize: 17, lineHeight: 1.7, lineWidth: 'medium', theme: 'auto', accent: 'violet' };
 const settings = () => Object.assign({}, DEFAULT_SETTINGS, LS.get('settings', {}));
@@ -218,24 +220,67 @@ async function rename(rel, rawName, isDir) {
 }
 /** Přesune poznámku / soubor / složku do jiné složky (folder = '' je kořen sešitu). */
 async function moveInto(rel, folder, isDir) {
-  if (dirname(rel) === folder) return;
-  if (isDir && (folder === rel || folder.startsWith(rel + '/'))) return dlg.info('Složku nejde přesunout do sebe samé.', 'Přesun se nepovedl');
+  if (dirname(rel) === folder) return false;
+  if (isDir && (folder === rel || folder.startsWith(rel + '/'))) { dlg.info('Složku nejde přesunout do sebe samé.', 'Přesun se nepovedl'); return false; }
   const newRel = (folder ? folder + '/' : '') + basename(rel);
-  if (await invoke('path_exists', { path: LIB.abs(newRel) })) return dlg.info(`Ve složce „${folder ? basename(folder) : 'Poznámky'}“ už je „${basename(rel)}“.`, 'Přesun se nepovedl');
+  if (await invoke('path_exists', { path: LIB.abs(newRel) })) { dlg.info(`Ve složce „${folder ? basename(folder) : 'Poznámky'}“ už je „${basename(rel)}“.`, 'Přesun se nepovedl'); return false; }
   if (folder) S.expanded.add(folder);
   if (isDir) for (const x of [...S.expanded]) if (x === rel || x.startsWith(rel + '/')) { S.expanded.delete(x); S.expanded.add(newRel + x.slice(rel.length)); }
   LS.set('expanded', [...S.expanded]);
-  await movePath(rel, newRel, isDir, 'Přesun se nepovedl');
+  return movePath(rel, newRel, isDir, 'Přesun se nepovedl');
 }
+/** Po přesunu / přejmenování opraví uložené vlastní pořadí. */
+function orderAfterMove(rel, newRel, isDir) {
+  const p0 = dirname(rel), p1 = dirname(newRel), n0 = basename(rel), n1 = basename(newRel);
+  const o = S.order;
+  if (o[p0]) {
+    const i = o[p0].indexOf(n0);
+    if (i >= 0) { if (p0 === p1) o[p0][i] = n1; else o[p0].splice(i, 1); }
+  }
+  if (p0 !== p1 && o[p1] && !o[p1].includes(n1)) o[p1].push(n1);
+  if (isDir) for (const k of Object.keys(o)) if (k === rel || k.startsWith(rel + '/')) { o[newRel + k.slice(rel.length)] = o[k]; delete o[k]; }
+  LS.set('order', o);
+}
+/** Děti složky ve stromu seřazené podle vlastního pořadí (co v něm není, jde za ně podle abecedy). */
+function sortedChildren(node) {
+  const ord = S.order[node.rel];
+  if (!ord || !ord.length) return node.children;
+  const ix = new Map(ord.map((n, i) => [n, i]));
+  return node.children.map((c, i) => [c, i, ix.get(basename(c.rel))])
+    .sort((a, b) => (a[2] != null && b[2] != null ? a[2] - b[2] : a[2] != null ? -1 : b[2] != null ? 1 : a[1] - b[1]))
+    .map((x) => x[0]);
+}
+function treeNode(rel) {
+  let n = LIB.tree;
+  for (let i = 0, parts = rel ? rel.split('/') : []; i < parts.length && n; i++) n = n.children.find((c) => c.dir && c.rel === parts.slice(0, i + 1).join('/'));
+  return n;
+}
+/** Dá položku `name` ve složce `folder` před / za položku `anchor` (bez anchor na konec). */
+function placeInOrder(folder, name, anchor, after) {
+  const node = treeNode(folder); if (!node) return;
+  const list = sortedChildren(node).map((c) => basename(c.rel)).filter((n) => n !== name);
+  let i = anchor != null ? list.indexOf(anchor) : -1;
+  if (i < 0) i = list.length; else if (after) i++;
+  list.splice(i, 0, name);
+  S.order[folder] = list; LS.set('order', S.order);
+  renderSidebar();
+}
+/** Přetažení na místo před / za jinou položku: případný přesun do její složky + nové pořadí. */
+async function dropAt(rel, isDir, folder, anchor, after) {
+  if (dirname(rel) !== folder && !(await moveInto(rel, folder, isDir))) return;
+  placeInOrder(folder, basename(rel), anchor, after);
+}
+function resetOrder(folder) { delete S.order[folder]; LS.set('order', S.order); renderSidebar(); }
 async function movePath(rel, newRel, isDir, failTitle) {
-  if (newRel === rel) return;
+  if (newRel === rel) return false;
   await flushEditor(); await saveNow();
   const isNote = !isDir && kindOf(rel) === 'note';
   const newName = isNote ? titleOf(newRel) : basename(newRel);
   const oldTitle = titleOf(rel);
   const baseUnique = !isDir && LIB.notes.filter((r) => titleOf(r).toLowerCase() === oldTitle.toLowerCase()).length === 1;
   try { await invoke('rename_path', { from: LIB.abs(rel), to: LIB.abs(newRel) }); }
-  catch (e) { return dlg.info(String(e), failTitle); }
+  catch (e) { dlg.info(String(e), failTitle); return false; }
+  orderAfterMove(rel, newRel, isDir);
   // oprava odkazů ve všech poznámkách
   const reps = [];
   if (isDir) reps.push(['[[' + rel + '/', '[[' + newRel + '/']);
@@ -256,11 +301,12 @@ async function movePath(rel, newRel, isDir, failTitle) {
   }
   if (S.current) S.current = moved(S.current);
   S.back = S.back.map(moved); S.fwd = S.fwd.map(moved);
-  S.recent = S.recent.map(moved); S.favorites = S.favorites.map(moved);
-  LS.set('recent', S.recent); LS.set('favorites', S.favorites); LS.set('lastNote', S.current);
+  S.recent = S.recent.map(moved); S.favorites = S.favorites.map(moved); S.known = S.known.map(moved);
+  LS.set('recent', S.recent); LS.set('favorites', S.favorites); LS.set('known', S.known); LS.set('lastNote', S.current);
   await rescan();
   renderChrome();
   await reshow();
+  return true;
 }
 async function remove(rel, isDir) {
   const ok = await dlg.ask(`Smazat „${isDir ? basename(rel) : titleOf(rel)}“? Přesune se do Koše, odkud se dá vrátit.`, 'Smazat', 'Přesunout do Koše');
@@ -361,6 +407,13 @@ function toggleFavorite(rel = S.current) {
   LS.set('favorites', S.favorites);
   renderSidebar(); renderChrome();
 }
+/** „Umím“: poznámka dostane v levém panelu zelenou fajfku. */
+function toggleKnown(rel = S.current) {
+  if (!rel) return;
+  S.known = S.known.includes(rel) ? S.known.filter((r) => r !== rel) : [...S.known, rel];
+  LS.set('known', S.known);
+  renderSidebar(); renderChrome();
+}
 async function openDaily() {
   const d = new Date(), p = (n) => String(n).padStart(2, '0');
   const name = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
@@ -399,7 +452,7 @@ async function chooseRoot() {
   if (LIB.notes[0]) await open(LIB.notes[0], null, false); else { renderChrome(); reshow(); }
 }
 async function importObsidian() {
-  const src = await T.dialog.open({ directory: true, title: 'Vyber složku Obsidian vaultu (zkopíruje se, originál zůstane)' });
+  const src = await T.dialog.open({ directory: true, title: 'Vyber složku s poznámkami (zkopíruje se, originál zůstane)' });
   if (!src) return;
   const name = basename(String(src).replace(/\\/g, '/'));
   const rel = unique('', name, '');
@@ -421,18 +474,6 @@ async function exportZip(rel = '') {
     toast(`Hotovo – ${n} souborů v ZIPu`);
     T.opener.revealItemInDir(dest).catch(() => {});
   } catch (e) { dlg.info(String(e), 'Export se nepovedl'); }
-}
-/** ZIP s poznámkami (třeba od spolužáka) rozbalí do nové složky v sešitu. */
-async function importZip() {
-  const src = await T.dialog.open({ title: 'Vyber ZIP s poznámkami (rozbalí se do nové složky)', filters: [{ name: 'ZIP', extensions: ['zip'] }] });
-  if (!src) return;
-  const name = cleanName(basename(String(src).replace(/\\/g, '/')).replace(/\.zip$/i, '')) || 'Import';
-  const rel = unique('', name, '');
-  let n;
-  try { n = await invoke('import_zip', { zip: String(src), dest: LIB.abs(rel) }); } catch (e) { return dlg.info(String(e), 'Import se nepovedl'); }
-  S.expanded.add(rel); LS.set('expanded', [...S.expanded]);
-  await rescan();
-  toast(`Import hotový – ${n} souborů ve složce „${rel}“`);
 }
 async function setRoot(root) {
   await invoke('set_root', { root });
@@ -473,6 +514,10 @@ function renderChrome() {
   document.querySelectorAll('#mode-seg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === S.mode));
   $('#btn-star').classList.toggle('on', !!cur && S.favorites.includes(cur));
   $('#btn-star').innerHTML = icon('star');
+  const known = !!cur && S.known.includes(cur);
+  $('#btn-known').classList.toggle('known-on', known);
+  $('#btn-known').title = known ? 'Umím – kliknutím zrušíš' : 'Označit, že to umím';
+  $('#btn-known').innerHTML = icon('known');
   document.body.classList.toggle('no-inspector', !S.inspector);
   const ti = $('#title-input');
   if (document.activeElement !== ti) ti.value = cur ? titleOf(cur) : '';
@@ -481,21 +526,21 @@ function renderChrome() {
   renderInspector();
 }
 
-function row(rel, name, ic, extra = '', depth = 0, isDir = false, open = false) {
+function row(rel, name, ic, extra = '', depth = 0, isDir = false, open = false, tree = false) {
   const active = rel === S.current ? ' active' : '';
   const pad = 10 + depth * 14;
-  return `<div class="row${active}${isDir ? ' dir' : ''}" draggable="true" data-rel="${esc(rel)}"${isDir ? ' data-dir="1"' : ''} style="padding-left:${pad}px" title="${esc(name)}">
+  return `<div class="row${active}${isDir ? ' dir' : ''}" draggable="true" data-rel="${esc(rel)}"${isDir ? ' data-dir="1"' : ''}${tree ? ' data-tree="1"' : ''} style="padding-left:${pad}px" title="${esc(name)}">
     ${isDir ? `<span class="chev${open ? ' open' : ''}">${icon('chev')}</span>` : '<span class="chev-space"></span>'}
-    <span class="ric">${icon(ic)}</span><span class="rname">${esc(name)}</span>${extra}</div>`;
+    <span class="ric">${icon(ic)}</span><span class="rname">${esc(name)}</span>${!isDir && S.known.includes(rel) ? '<span class="known-mark" title="Umím">✅</span>' : ''}${extra}</div>`;
 }
 function renderTree(node, depth) {
   let h = '';
-  for (const c of node.children) {
+  for (const c of sortedChildren(node)) {
     if (c.dir) {
       const isOpen = S.expanded.has(c.rel);
-      h += row(c.rel, c.name, 'folder', '', depth, true, isOpen);
+      h += row(c.rel, c.name, 'folder', '', depth, true, isOpen, true);
       if (isOpen) h += renderTree(c, depth + 1);
-    } else h += row(c.rel, c.name, c.kind === 'pdf' ? 'pdf' : 'note', '', depth);
+    } else h += row(c.rel, c.name, c.kind === 'pdf' ? 'pdf' : 'note', '', depth, false, false, true);
   }
   return h;
 }
@@ -509,7 +554,7 @@ function renderSidebar() {
     h += `<div class="sec">Výsledky (${hits.length})</div>`;
     if (!hits.length) h += '<div class="muted-row">Nic nenalezeno</div>';
     for (const x of hits) {
-      h += `<div class="hit${x.rel === S.current ? ' active' : ''}" data-rel="${esc(x.rel)}"><div class="h-t">${esc(titleOf(x.rel))}</div>
+      h += `<div class="hit${x.rel === S.current ? ' active' : ''}" data-rel="${esc(x.rel)}"><div class="h-t">${esc(titleOf(x.rel))}${S.known.includes(x.rel) ? ' <span class="known-mark">✅</span>' : ''}</div>
         ${x.snippet ? `<div class="h-s">${esc(x.snippet)}</div>` : ''}<div class="h-p">${esc(dirname(x.rel))}</div></div>`;
     }
   } else {
@@ -542,7 +587,7 @@ function renderInspector() {
   }
   const min = Math.min(...hs.map((h) => h.level), 6);
   const backs = S.current ? LIB.backlinks(S.current) : [];
-  el.innerHTML = `<div class="sec">Obsah</div>${hs.length ? hs.map((h) => `<div class="toc l${h.level - min}" data-h="${esc(h.text)}">${esc(h.text.replace(/[*`=]/g, ''))}</div>`).join('') : '<div class="muted-row">Bez nadpisů</div>'}
+  el.innerHTML = `<div class="sec insp-head" data-tauri-drag-region>Obsah</div>${hs.length ? hs.map((h) => `<div class="toc l${h.level - min}" data-h="${esc(h.text)}">${esc(h.text.replace(/[*`=]/g, ''))}</div>`).join('') : '<div class="muted-row">Bez nadpisů</div>'}
     <div class="sec">Odkazuje sem (${backs.length})</div>${backs.length ? backs.map((r) => `<div class="blink" data-rel="${esc(r)}">${icon('link')}<span>${esc(titleOf(r))}</span></div>`).join('') : '<div class="muted-row">Zatím nic</div>'}`;
   tocMap = null; tocActive = -2;
   updateTocActive();
@@ -727,13 +772,15 @@ function treeMenu(e, rel, isDir) {
     { label: 'Přejmenovat…', run: async () => { const n = await dlg.prompt('Přejmenovat', 'Nový název:', isDir ? basename(rel) : titleOf(rel)); if (n) rename(rel, n, isDir); } },
   ];
   if (isNote) items.push({ label: S.favorites.includes(rel) ? 'Odebrat z oblíbených' : 'Přidat do oblíbených', run: () => toggleFavorite(rel) });
+  if (isNote) items.push({ label: S.known.includes(rel) ? 'Zrušit „Umím“' : 'Umím ✅', run: () => toggleKnown(rel) });
   if (isDir) items.push({ label: 'Uložit složku jako ZIP…', run: () => exportZip(rel) });
+  if (isDir && S.order[rel]) items.push({ label: 'Seřadit obsah podle abecedy', run: () => resetOrder(rel) });
   items.push({ label: IS_WIN ? 'Ukázat v Průzkumníku' : 'Ukázat ve Finderu', run: () => reveal(rel) }, '-', { label: 'Smazat…', danger: true, run: () => remove(rel, isDir) });
   contextMenu(e.clientX, e.clientY, items);
 }
 
-const FONTS = [['system', 'San Francisco / Segoe (systémové)'], ['rounded', 'Zaoblené'], ['newyork', 'New York (patkové)'], ['charter', 'Charter'], ['iowan', 'Iowan Old Style'],
-  ['georgia', 'Georgia'], ['palatino', 'Palatino'], ['avenir', 'Avenir Next'], ['helvetica', 'Helvetica Neue'], ['mono', 'Strojové (mono)']];
+const FONTS = [['system', 'Systémové'], ['rounded', 'Zaoblené'], ['newyork', 'New York'], ['charter', 'Charter'], ['iowan', 'Iowan Old Style'],
+  ['georgia', 'Georgia'], ['palatino', 'Palatino'], ['avenir', 'Avenir Next'], ['helvetica', 'Helvetica Neue'], ['mono', 'Strojové']];
 const ACCENT_HEX = { violet: '#7c5cff', blue: '#0a84ff', teal: '#12a594', green: '#30a46c', orange: '#f76b15', pink: '#e93d82', red: '#e5484d', graphite: '#6e6e76' };
 function applyAll() {
   const st = settings();
@@ -745,35 +792,31 @@ async function openSettings() {
   const st = settings();
   const version = await T.app.getVersion().catch(() => '?');
   const seg = (key, opts) => `<div class="seg" data-k="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(st[key]) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const item = (label, control, sub = '') => `<div class="set-item${sub ? ' wide-k' : ''}"><div class="set-k">${label}${sub ? `<div class="set-sub">${sub}</div>` : ''}</div><div class="set-v">${control}</div></div>`;
+  const fontSelect = (key, first = '') => `<select data-k="${key}">${first}${FONTS.map(([v, l]) => `<option value="${v}"${st[key] === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
   const m = modal(`<h3>Nastavení</h3>
-    <div class="set-grid">
-      <label>Písmo textu</label><select data-k="fontBody">${FONTS.map(([v, l]) => `<option value="${v}"${st.fontBody === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
-      <label>Písmo nadpisů</label><select data-k="fontHeading"><option value="same">Stejné jako text</option>${FONTS.map(([v, l]) => `<option value="${v}"${st.fontHeading === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
-      <label>Velikost</label><div class="rng"><input type="range" min="13" max="24" step="1" data-k="fontSize" value="${st.fontSize}"><span>${st.fontSize} pt</span></div>
-      <label>Řádkování</label><div class="rng"><input type="range" min="1.3" max="2.1" step="0.05" data-k="lineHeight" value="${st.lineHeight}"><span>${Number(st.lineHeight).toFixed(2)}</span></div>
-      <label>Šířka textu</label>${seg('lineWidth', [['narrow', 'Úzká'], ['medium', 'Střední'], ['wide', 'Široká'], ['full', 'Celé okno']])}
-      <label>Motiv</label>${seg('theme', [['auto', 'Podle systému'], ['light', 'Světlý'], ['dark', 'Tmavý'], ['sepia', 'Sépie']])}
-      <label>Barva</label><div class="dots">${Object.entries(ACCENT_HEX).map(([k, c]) => `<button data-accent="${k}" class="${st.accent === k ? 'on' : ''}" style="--c:${c}"></button>`).join('')}</div>
+    <div class="set-sec">Vzhled</div>
+    <div class="set-card">
+      ${item('Písmo', fontSelect('fontBody'))}
+      ${item('Nadpisy', fontSelect('fontHeading', `<option value="same"${st.fontHeading === 'same' ? ' selected' : ''}>Stejné jako text</option>`))}
+      ${item('Velikost', `<div class="rng"><input type="range" min="13" max="24" step="1" data-k="fontSize" value="${st.fontSize}"><span>${st.fontSize} pt</span></div>`)}
+      ${item('Řádkování', `<div class="rng"><input type="range" min="1.3" max="2.1" step="0.05" data-k="lineHeight" value="${st.lineHeight}"><span>${Number(st.lineHeight).toFixed(2)}</span></div>`)}
+      ${item('Šířka textu', seg('lineWidth', [['narrow', 'Úzká'], ['medium', 'Střední'], ['wide', 'Široká'], ['full', 'Celá']]))}
+      ${item('Motiv', seg('theme', [['auto', 'Auto'], ['light', 'Světlý'], ['dark', 'Tmavý'], ['sepia', 'Sépie']]))}
+      ${item('Barva', `<div class="dots">${Object.entries(ACCENT_HEX).map(([k, c]) => `<button data-accent="${k}" class="${st.accent === k ? 'on' : ''}" style="--c:${c}"></button>`).join('')}</div>`)}
     </div>
-    <div class="set-preview"><div class="sp-h">Jak se učit efektivně</div><div class="sp-p">Příliš žluťoučký kůň úpěl ďábelské ódy. Nejdřív kostra, pak pochopení vlastními slovy a nakonec vybavování bez koukání.</div></div>
-    <div class="set-sec">Složka s poznámkami</div>
-    <div class="set-row"><code class="path">${esc(LIB.root)}</code><button data-a="root">Změnit…</button></div>
-    <div class="set-row"><span>Převést poznámky z Obsidianu</span><button data-a="import">Importovat…</button></div>
-    <div class="set-sec">Sdílení</div>
-    <div class="set-row"><span>Uložit celý sešit jako ZIP (na poslání)</span><button data-a="export-zip">Exportovat…</button></div>
-    <div class="set-row"><span>Přidat poznámky ze ZIPu</span><button data-a="import-zip">Importovat ZIP…</button></div>
+    <div class="set-sec">Poznámky</div>
+    <div class="set-card">
+      ${item('Složka', '<button data-a="root">Změnit…</button>', `<span title="${esc(LIB.root)}">${esc(LIB.root.replace(/^\/Users\/[^/]+/, '~'))}</span>`)}
+      ${item('Import poznámek', '<button data-a="import">Importovat…</button>')}
+      ${item('Export poznámek', '<button data-a="export-zip">Exportovat…</button>')}
+    </div>
     <div class="set-sec">Aplikace</div>
-    <div class="set-row"><span>Zápisník ${esc(version)}</span><button data-a="update">Zkontrolovat aktualizace</button></div>
+    <div class="set-card">
+      ${item('Verze', '<button data-a="update">Zkontrolovat aktualizace</button>', esc(version))}
+    </div>
     <div class="m-actions"><button class="primary" data-a="close">Hotovo</button></div>`, 'm-settings');
-  const save = (patch) => { LS.set('settings', Object.assign(settings(), patch)); applyAll(); preview(); };
-  const preview = () => {
-    const s = settings();
-    const css = getComputedStyle(document.documentElement);
-    const p = $('.set-preview', m.el);
-    p.style.fontFamily = css.getPropertyValue('--font-body');
-    $('.sp-h', p).style.fontFamily = css.getPropertyValue('--font-heading');
-    p.style.fontSize = s.fontSize + 'px'; p.style.lineHeight = s.lineHeight;
-  };
+  const save = (patch) => { LS.set('settings', Object.assign(settings(), patch)); applyAll(); };
   m.el.addEventListener('input', (e) => {
     const k = e.target.dataset.k; if (!k) return;
     const v = e.target.type === 'range' ? Number(e.target.value) : e.target.value;
@@ -789,24 +832,41 @@ async function openSettings() {
     if (b.dataset.a === 'root') { m.close(); chooseRoot(); }
     if (b.dataset.a === 'import') { m.close(); importObsidian(); }
     if (b.dataset.a === 'export-zip') { m.close(); exportZip(); }
-    if (b.dataset.a === 'import-zip') { m.close(); importZip(); }
     if (b.dataset.a === 'update') checkUpdates(true);
   });
-  preview();
 }
 
 // ---------------------------------------------------------------- aktualizace
+// Automaticky se kontroluje chvíli po spuštění, pak každou hodinu a taky při návratu
+// do okna (Mac uspává skryté aplikace, takže samotný hodinový časovač nestačí).
+const UPDATE_EVERY = 3600 * 1000;
+const UPD = { last: 0, busy: false, installing: false, shown: null, later: null };
 async function checkUpdates(manual = false) {
+  if (UPD.busy || UPD.installing) return;
+  UPD.busy = true; UPD.last = Date.now();
   try {
     const upd = await T.updater.check();
     if (!upd) { if (manual) dlg.info('Máš nejnovější verzi.'); return; }
+    // „Později“ = tuhle verzi už automaticky nenabízet až do příštího spuštění (ručně ano)
+    if (!manual && upd.version === UPD.later) return;
     const bar = $('#update-bar');
-    bar.innerHTML = `<span>✨ Je dostupná nová verze <b>${esc(upd.version)}</b>.</span><button data-a="go">Aktualizovat a restartovat</button><button data-a="later" class="ghost">Později</button>`;
-    bar.classList.add('show');
-    bar.onclick = async (e) => {
-      const a = e.target.closest('[data-a]')?.dataset.a;
-      if (a === 'later') { bar.classList.remove('show'); return; }
-      if (a !== 'go') return;
+    if (UPD.shown === upd.version && bar.classList.contains('show')) return;
+    showUpdateBar(upd);
+  } catch (e) {
+    if (manual) dlg.info('Aktualizace se nepodařilo zkontrolovat: ' + e);
+  } finally { UPD.busy = false; }
+}
+function showUpdateBar(upd) {
+  const bar = $('#update-bar');
+  UPD.shown = upd.version;
+  bar.innerHTML = `<span>✨ Je dostupná nová verze <b>${esc(upd.version)}</b>.</span><button data-a="go">Aktualizovat a restartovat</button><button data-a="later" class="ghost">Později</button>`;
+  bar.classList.add('show');
+  bar.onclick = async (e) => {
+    const a = e.target.closest('[data-a]')?.dataset.a;
+    if (a === 'later') { UPD.later = upd.version; bar.classList.remove('show'); return; }
+    if (a !== 'go' || UPD.installing) return;
+    UPD.installing = true;
+    try {
       await flushEditor(); await saveNow();
       let total = 0, got = 0;
       bar.innerHTML = '<span>Stahuji aktualizaci…</span>';
@@ -816,32 +876,58 @@ async function checkUpdates(manual = false) {
         if (ev.event === 'Finished') bar.innerHTML = '<span>Instaluji…</span>';
       });
       await T.process.relaunch();
-    };
-  } catch (e) {
-    if (manual) dlg.info('Aktualizace se nepodařilo zkontrolovat: ' + e);
-  }
+    } catch (err) {
+      UPD.installing = false;
+      showUpdateBar(upd);
+      dlg.info('Aktualizaci se nepodařilo stáhnout: ' + err);
+    }
+  };
+}
+function scheduleUpdateChecks() {
+  setTimeout(() => checkUpdates(false), 4000);
+  setInterval(() => checkUpdates(false), UPDATE_EVERY);
+  const due = () => { if (Date.now() - UPD.last > UPDATE_EVERY) checkUpdates(false); };
+  window.addEventListener('focus', due);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) due(); });
 }
 
 // ---------------------------------------------------------------- přesouvání tažením v postranním panelu
-/** Poznámku nebo složku jde chytit a pustit na složku (přesune se do ní),
- *  na poznámku (přesune se vedle ní) nebo na prázdné místo dole (kořen sešitu). */
+/** Poznámku nebo složku jde chytit a pustit:
+ *  – na střed složky → přesune se do ní,
+ *  – na horní / dolní okraj řádku → dá se před / za něj (vlastní pořadí, případně i do jiné složky),
+ *  – na prázdné místo dole → na konec hlavní složky. */
 function wireTreeDrag() {
   const list = $('#sb-list');
   let drag = null, target = null, openTimer = null;
-  // kam by se položka přesunula při puštění nad tímto místem (null = nejde)
-  const folderAt = (el) => {
-    const r = el.closest('.row[data-rel]');
-    if (!r) return el.closest('#sb-list') ? '' : null;
-    return r.dataset.dir ? r.dataset.rel : dirname(r.dataset.rel);
+  const inside = (folder) => drag.isDir && (folder === drag.rel || folder.startsWith(drag.rel + '/'));
+  // kam by položka při puštění nad tímto místem šla (null = nejde)
+  const spotAt = (e) => {
+    if (!drag) return null;
+    const r = e.target.closest?.('.row[data-rel]');
+    if (!r) {
+      if (!e.target.closest?.('#sb-list')) return null;
+      return dirname(drag.rel) === '' && !S.order[''] ? null : { kind: 'root', folder: '', key: 'root' };
+    }
+    if (!r.dataset.tree) return null; // oblíbené a nedávné jsou jen odkazy
+    const rel = r.dataset.rel, isDir = !!r.dataset.dir;
+    if (rel === drag.rel) return null;
+    const box = r.getBoundingClientRect(), y = (e.clientY - box.top) / box.height;
+    // střed složky (a u otevřené složky i spodek – pod ní už je její obsah) = dovnitř
+    if (isDir && (y > 0.28 && y < 0.72 || (y >= 0.72 && S.expanded.has(rel)))) {
+      if (dirname(drag.rel) === rel || inside(rel)) return null;
+      return { kind: 'into', folder: rel, row: r, key: 'into:' + rel };
+    }
+    const folder = dirname(rel), after = y >= 0.5;
+    if (inside(folder)) return null;
+    return { kind: after ? 'after' : 'before', folder, anchor: basename(rel), after, row: r, key: (after ? 'a:' : 'b:') + rel };
   };
-  const allowed = (folder) => folder != null && drag && dirname(drag.rel) !== folder
-    && !(drag.isDir && (folder === drag.rel || folder.startsWith(drag.rel + '/')));
-  const mark = (folder) => {
-    if (folder === target) return;
-    target = folder;
-    list.querySelectorAll('.drop-into').forEach((x) => x.classList.remove('drop-into'));
-    list.classList.toggle('drop-root', folder === '');
-    if (folder) list.querySelector(`.row[data-dir][data-rel="${CSS.escape(folder)}"]`)?.classList.add('drop-into');
+  const mark = (spot) => {
+    const key = spot?.key ?? null;
+    if (key === target) return;
+    target = key;
+    list.querySelectorAll('.drop-into, .drop-before, .drop-after').forEach((x) => x.classList.remove('drop-into', 'drop-before', 'drop-after'));
+    list.classList.toggle('drop-root', spot?.kind === 'root');
+    if (spot?.row) spot.row.classList.add('drop-' + spot.kind);
   };
   const end = () => {
     clearTimeout(openTimer); openTimer = null;
@@ -861,28 +947,34 @@ function wireTreeDrag() {
   });
   list.addEventListener('dragover', (e) => {
     if (!drag) return;
-    const folder = folderAt(e.target);
-    if (!allowed(folder)) { mark(null); if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'; return; }
+    const spot = spotAt(e);
+    if (!spot) { clearTimeout(openTimer); openTimer = null; mark(null); if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'; return; }
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-    if (folder !== target) {
-      clearTimeout(openTimer);
-      // podržení nad zavřenou složkou ji otevře
-      const over = e.target.closest('.row[data-dir]');
-      if (over && !S.expanded.has(over.dataset.rel)) {
-        const rel = over.dataset.rel;
-        openTimer = setTimeout(() => { S.expanded.add(rel); LS.set('expanded', [...S.expanded]); const t = target; renderSidebar(); target = null; mark(t); list.querySelector(`.row[data-rel="${CSS.escape(drag?.rel ?? '')}"]`)?.classList.add('dragging'); }, 650);
+    if (spot.key !== target) {
+      clearTimeout(openTimer); openTimer = null;
+      // podržení nad středem zavřené složky ji otevře
+      if (spot.kind === 'into' && !S.expanded.has(spot.folder)) {
+        const rel = spot.folder;
+        openTimer = setTimeout(() => {
+          S.expanded.add(rel); LS.set('expanded', [...S.expanded]);
+          renderSidebar(); target = null;
+          if (drag) list.querySelector(`.row[data-tree][data-rel="${CSS.escape(drag.rel)}"]`)?.classList.add('dragging');
+        }, 650);
       }
     }
-    mark(folder);
+    mark(spot);
   });
   list.addEventListener('dragleave', (e) => { if (!list.contains(e.relatedTarget)) { clearTimeout(openTimer); mark(null); } });
   list.addEventListener('drop', (e) => {
     if (!drag) return;
     e.preventDefault();
-    const folder = folderAt(e.target), d = drag, ok = allowed(folder);
+    const spot = spotAt(e), d = drag;
     end();
-    if (ok) moveInto(d.rel, folder, d.isDir);
+    if (!spot) return;
+    if (spot.kind === 'into') moveInto(d.rel, spot.folder, d.isDir);
+    else if (spot.kind === 'root') dropAt(d.rel, d.isDir, '', null, true);
+    else dropAt(d.rel, d.isDir, spot.folder, spot.anchor, spot.after);
   });
   list.addEventListener('dragend', end);
 }
@@ -902,7 +994,8 @@ function wire() {
     e.preventDefault();
     const r = e.target.closest('[data-rel]');
     if (r) treeMenu(e, r.dataset.rel, !!r.dataset.dir);
-    else contextMenu(e.clientX, e.clientY, [{ label: 'Nová poznámka', run: () => newNote('') }, { label: 'Nová složka…', run: () => newFolder('') }]);
+    else contextMenu(e.clientX, e.clientY, [{ label: 'Nová poznámka', run: () => newNote('') }, { label: 'Nová složka…', run: () => newFolder('') },
+      ...(S.order[''] ? [{ label: 'Seřadit podle abecedy', run: () => resetOrder('') }] : [])]);
   });
   wireTreeDrag();
   const search = $('#search');
@@ -914,7 +1007,7 @@ function wire() {
     const b = e.target.closest('[data-rel]'); if (b) open(b.dataset.rel);
   });
   const act = {
-    back: goBack, fwd: goForward, star: () => toggleFavorite(), quiz: startQuiz, quick: quickOpen, settings: openSettings,
+    back: goBack, fwd: goForward, star: () => toggleFavorite(), known: () => toggleKnown(), quiz: startQuiz, quick: quickOpen, settings: openSettings,
     inspector: () => { S.inspector = !S.inspector; LS.set('inspector', S.inspector); renderChrome(); },
     sidebar: () => document.body.classList.toggle('no-sidebar'),
     newnote: () => newNote(), newfolder: () => newFolder(), daily: openDaily,
@@ -936,6 +1029,7 @@ function wire() {
     const ed = (c) => run(() => window.ZE.cmd(c));
     if (e.altKey) {
       if (e.code === 'KeyS') return run(() => toggleFavorite());
+      if (e.code === 'KeyU') return run(() => toggleKnown());
       if (e.code === 'KeyR') return run(randomNote);
       if (e.code === 'KeyI') return run(act.inspector);
       if (S.mode === 'edit' && /^Digit[0-3]$/.test(e.code)) return ed(['h0', 'h1', 'h2', 'h3'][+e.code.slice(5)]);
@@ -989,7 +1083,7 @@ async function init() {
   wire();
   applyAll();
   const tc = await invoke('test_config').catch(() => ({}));
-  if (tc.ZAPISNIK_SELFTEST) { S.favorites = []; S.recent = []; }
+  if (tc.ZAPISNIK_SELFTEST) { S.favorites = []; S.recent = []; S.known = []; }
   const root = tc.ZAPISNIK_ROOT || LS.get('root', null) || (await invoke('default_root'));
   await setRoot(root);
   await LIB.scan(invoke);
@@ -1002,8 +1096,7 @@ async function init() {
   renderChrome();
   if (start) await open(start, null, false); else await reshow();
   if (tc.ZAPISNIK_SELFTEST) { window.ZSelfTest?.(); return; }
-  setTimeout(() => checkUpdates(false), 4000);
-  setInterval(() => checkUpdates(false), 6 * 3600 * 1000);
+  scheduleUpdateChecks();
 }
 const WELCOME = `# Vítej v Zápisníku
 
@@ -1017,5 +1110,5 @@ Zápisník je jednoduchý sešit na poznámky. Každá poznámka je obyčejný s
 `;
 
 // pro testy
-window.ZApp = { S, get LIB() { return LIB; }, open, setMode, newNote, rename, moveInto, renderSidebar, remove, saveDrawing, setPercent, toggleFavorite, quickOpen, openSettings, rescan, saveNow, flushEditor };
+window.ZApp = { S, get LIB() { return LIB; }, open, setMode, newNote, rename, moveInto, renderSidebar, remove, saveDrawing, setPercent, toggleFavorite, toggleKnown, quickOpen, openSettings, rescan, saveNow, flushEditor };
 })();
