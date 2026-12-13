@@ -1,12 +1,12 @@
 // Zápisník – editor (CodeMirror 6) + kreslení. Vystavuje window.ZE.
-import { EditorState, EditorSelection, StateEffect, Text } from '@codemirror/state';
-import { EditorView, keymap, drawSelection, dropCursor, placeholder, rectangularSelection } from '@codemirror/view';
+import { EditorState, EditorSelection, StateEffect, StateField, Text } from '@codemirror/state';
+import { EditorView, Decoration, keymap, drawSelection, dropCursor, placeholder, rectangularSelection } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab, undo, redo } from '@codemirror/commands';
 import { markdown, markdownLanguage, markdownKeymap } from '@codemirror/lang-markdown';
 import { syntaxHighlighting, HighlightStyle, LanguageDescription, LanguageSupport, StreamLanguage, indentUnit } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
 import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, startCompletion } from '@codemirror/autocomplete';
-import { searchKeymap, search } from '@codemirror/search';
+import { searchKeymap } from '@codemirror/search';
 import { csharp, java, cpp } from '@codemirror/legacy-modes/mode/clike';
 import { standardSQL } from '@codemirror/legacy-modes/mode/sql';
 import { shell } from '@codemirror/legacy-modes/mode/shell';
@@ -192,6 +192,23 @@ function wikiSource(ctx) {
   return { from: m.from + 2, options: opts, filter: false };
 }
 
+// ---------- hledání v poznámce (lištu a počítání výskytů má na starosti ui/find.js)
+
+const setFind = StateEffect.define();
+const findMark = Decoration.mark({ class: 'cm-find' });
+const findMarkCurrent = Decoration.mark({ class: 'cm-find cm-find-current' });
+const findField = StateField.define({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    deco = deco.map(tr.changes);
+    for (const e of tr.effects) if (e.is(setFind)) deco = Decoration.set(e.value.matches.map(([f, t], i) => (i === e.value.cur ? findMarkCurrent : findMark).range(f, t)));
+    return deco;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+// zkratky hledání obsluhuje shell.js, z editoru zůstává zbytek (skok na řádek, výběr stejných slov)
+const restSearchKeymap = searchKeymap.filter((k) => !['Mod-f', 'F3', 'Mod-g', 'Escape'].includes(k.key));
+
 // ---------- vytvoření editoru
 
 function extensions() {
@@ -206,12 +223,12 @@ function extensions() {
     markdown({ base: markdownLanguage, codeLanguages, addKeymap: true }),
     syntaxHighlighting(highlight),
     closeBrackets(),
-    search({ top: true }),
+    findField,
     autocompletion({
       override: [wikiSource, slashSource], icons: false, closeOnBlur: true, activateOnTyping: true,
       addToOptions: [{ render: (c) => { const s = document.createElement('span'); s.className = 'cm-ac-icon'; s.innerHTML = icon(c.icon || 'text', 15); return s; }, position: 20 }],
     }),
-    keymap.of([...closeBracketsKeymap, ...markdownKeymap, ...completionKeymap, ...searchKeymap, ...historyKeymap, indentWithTab, ...defaultKeymap]),
+    keymap.of([...closeBracketsKeymap, ...markdownKeymap, ...completionKeymap, ...restSearchKeymap, ...historyKeymap, indentWithTab, ...defaultKeymap]),
     placeholder('Začni psát… (napiš / pro nabídku: nadpis, seznam, kresba, tabulka…)'),
     livePreview,
     blockField,
@@ -221,6 +238,7 @@ function extensions() {
         changeTimer = setTimeout(flush, 300);
         clearTimeout(wordTimer);
         wordTimer = setTimeout(updateCount, 400);
+        ZE.onDoc?.();
       }
     }),
     EditorView.domEventHandlers({
@@ -323,6 +341,8 @@ ZE.load = (p) => {
     view = new EditorView({ state, parent: document.getElementById('editor') });
   } else view.setState(state);
   updateCount();
+  Z.finding = false;
+  ZE.onDoc?.();
   requestAnimationFrame(() => {
     view.focus();
     if (p.heading) ZE.scrollToHeading(p.heading);
@@ -331,6 +351,23 @@ ZE.load = (p) => {
 };
 ZE.getText = () => { const t = view ? view.state.doc.toString() : null; if (t != null) Z.lastSent = t; return t; };
 ZE.flush = flush;
+ZE.findText = () => (view ? view.state.doc.toString() : '');
+ZE.findSelection = () => { const r = view?.state.selection.main; return r ? [r.from, r.to] : [0, 0]; };
+ZE.findSelectedText = () => (view ? view.state.sliceDoc(...ZE.findSelection()) : '');
+/** Zvýrazní výskyty; s `reveal` aktuální z nich vybere, ukáže jeho řádek a posune na něj. */
+ZE.findMarks = (matches, cur, reveal = false) => {
+  if (!view) return;
+  const effects = [setFind.of({ matches, cur })];
+  Z.finding = matches.length > 0 && (reveal || (Z.finding && cur >= 0));
+  if (!reveal) { view.dispatch({ effects }); return; }
+  const [from, to] = matches[cur];
+  effects.push(EditorView.scrollIntoView(EditorSelection.range(from, to), { y: 'center' }));
+  view.dispatch({ selection: { anchor: from, head: to }, effects });
+};
+ZE.findReplace = (matches, insert) => {
+  if (!view || !matches.length) return;
+  view.dispatch({ changes: matches.map(([from, to]) => ({ from, to, insert })), selection: { anchor: matches[0][0] + insert.length }, userEvent: 'input.replace' });
+};
 ZE.complete = () => view && startCompletion(view);
 ZE.cmd = (name) => { if (view && document.body.dataset.mode === 'edit') runCmd(name); };
 ZE.insertText = (text) => { if (view) insertAtCursor(text); };

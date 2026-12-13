@@ -207,7 +207,7 @@ const markCls = (cls, style) => Decoration.mark(style ? { class: cls, attributes
 
 function activeLines(view) {
   const s = new Set();
-  if (!view.hasFocus) return s;
+  if (!view.hasFocus && !Z.finding) return s; // při hledání se ukáže řádek s výskytem, i když kurzor je v liště
   for (const r of view.state.selection.ranges) {
     const a = view.state.doc.lineAt(r.from).number, b = view.state.doc.lineAt(r.to).number;
     for (let i = a; i <= b; i++) s.add(i);

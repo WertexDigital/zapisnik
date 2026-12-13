@@ -979,6 +979,16 @@ function wireTreeDrag() {
   list.addEventListener('dragend', end);
 }
 
+// ---------------------------------------------------------------- hledání
+/** Hledání v otevřené poznámce (find.js). */
+function findInNote() { if (S.current) window.ZFind.open(); else findEverywhere(); }
+/** Hledání ve všech poznámkách = pole v levém panelu. */
+function findEverywhere() {
+  document.body.classList.remove('no-sidebar');
+  if (S.focus) toggleFocus();
+  $('#search').focus(); $('#search').select();
+}
+
 // ---------------------------------------------------------------- události rozhraní
 function wire() {
   $('#sb-list').addEventListener('click', (e) => {
@@ -999,6 +1009,8 @@ function wire() {
   });
   wireTreeDrag();
   const search = $('#search');
+  search.title = `Hledat ve všech poznámkách (${KEY}L)`;
+  $('#btn-find').title = `Najít v poznámce (${KEY}F)`;
   search.addEventListener('input', () => { S.search = search.value; renderSidebar(); });
   search.addEventListener('keydown', (e) => { if (e.key === 'Escape') { search.value = ''; S.search = ''; renderSidebar(); search.blur(); } });
   $('#insp-body').addEventListener('click', (e) => {
@@ -1010,7 +1022,7 @@ function wire() {
     back: goBack, fwd: goForward, star: () => toggleFavorite(), known: () => toggleKnown(), quiz: startQuiz, quick: quickOpen, settings: openSettings,
     inspector: () => { S.inspector = !S.inspector; LS.set('inspector', S.inspector); renderChrome(); },
     sidebar: () => document.body.classList.toggle('no-sidebar'),
-    newnote: () => newNote(), newfolder: () => newFolder(), daily: openDaily,
+    newnote: () => newNote(), newfolder: () => newFolder(), daily: openDaily, find: findInNote,
   };
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]'); if (b && act[b.dataset.act]) { act[b.dataset.act](); return; }
@@ -1023,6 +1035,7 @@ function wire() {
 
   document.addEventListener('keydown', (e) => {
     if (document.querySelector('#draw, #quiz, .modal-wrap')) return;
+    if (e.key === 'F3' && S.current) { e.preventDefault(); e.stopPropagation(); e.shiftKey ? window.ZFind.prev() : window.ZFind.next(); return; }
     if (!MOD(e)) return;
     const k = e.key.toLowerCase();
     const run = (f) => { e.preventDefault(); e.stopPropagation(); f(); };
@@ -1039,6 +1052,7 @@ function wire() {
       if (k === 'n') return run(() => newFolder());
       if (k === 'd') return run(newDrawing);
       if (k === 'f') return run(toggleFocus);
+      if (k === 'g' && S.current) return run(window.ZFind.prev);
       if (S.mode === 'edit' && k === 'x') return ed('strike');
       if (S.mode === 'edit' && k === 'h') return ed('highlight');
       if (S.mode === 'edit' && k === 'l') return ed('list');
@@ -1054,7 +1068,9 @@ function wire() {
     if (k === ',') return run(openSettings);
     if (e.key === '[') return run(goBack);
     if (e.key === ']') return run(goForward);
-    if (S.mode === 'read' && k === 'f') return run(() => { $('#search').focus(); $('#search').select(); });
+    if (k === 'f') return run(findInNote);
+    if (k === 'g' && S.current) return run(window.ZFind.next);
+    if (k === 'l') return run(findEverywhere);
     if (S.mode === 'edit' && k === 'b') return ed('bold');
     if (S.mode === 'edit' && k === 'i') return ed('italic');
     if (S.mode === 'edit' && k === 'k') return ed('link');

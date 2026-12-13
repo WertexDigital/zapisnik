@@ -208,8 +208,10 @@ details.callout[open] > summary::after { transform: rotate(90deg); }
 #editor .cm-drawing svg { max-width: 100%; height: auto; display: block; }
 #editor .cm-note-embed { display: inline-block; padding: 4px 12px; border-radius: 9px; background: var(--soft); border: 1px solid var(--line); color: var(--muted); cursor: pointer; font-size: .9em; }
 #editor .cm-panels { background: var(--bg-elev); border-color: var(--line); color: var(--text); }
-#editor .cm-searchMatch { background: rgba(255,214,10,.35); }
-#editor .cm-searchMatch-selected { background: rgba(var(--accent-rgb), .35); }
+#editor .cm-find { background: rgba(255,204,0,.42); border-radius: 2px; }
+#editor .cm-find-current { background: #ff9632; color: #1d1d1f; }
+::highlight(find) { background-color: rgba(255,204,0,.42); }
+::highlight(find-current) { background-color: #ff9632; color: #1d1d1f; }
 .cm-tooltip.cm-tooltip-autocomplete { background: var(--bg-elev); border: 1px solid var(--line); border-radius: 11px; box-shadow: var(--shadow); padding: 4px; font-family: -apple-system, sans-serif; }
 .cm-tooltip.cm-tooltip-autocomplete > ul { max-height: 320px; min-width: 260px; font-family: -apple-system, sans-serif !important; }
 .cm-tooltip.cm-tooltip-autocomplete > ul > li { padding: 5px 9px !important; border-radius: 7px; display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 13.5px; line-height: 1.3; }

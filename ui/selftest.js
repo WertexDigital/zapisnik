@@ -115,6 +115,40 @@ window.ZSelfTest = async () => {
       document.querySelector('#btn-known')?.click(); await wait(100);
       log(mark() == null && A.S.known.length === 0, 'umím: zrušení');
     }
+    { // hledání v poznámce (⌘F): počet výskytů, posun, přepínače, sbalená odpověď, psaní a nahrazení
+      const md = ['# Hledání', '', 'Počet slov. POČET a pocet, po**čet** i početní.', '', ...Array(60).fill('Výplň odstavce.\n'), '| a | b |', '| --- | --- |', '| počet | x |', '', '> [!question]- Otázka?', '> tajný počet', ''].join('\n');
+      await A.newNote('', 'Test hledání', md); await A.setMode('read'); await wait(600);
+      const press = (key, o = {}) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...o }));
+      const win = /Windows/i.test(navigator.userAgent), mod = win ? { ctrlKey: true } : { metaKey: true };
+      const F = window.ZFind, inp = document.getElementById('find-input'), cnt = () => document.getElementById('find-count').textContent;
+      const type = (v) => { inp.value = v; inp.dispatchEvent(new Event('input')); };
+      press('f', mod);
+      log(F.isOpen && document.activeElement === inp, 'hledání: zkratka otevře lištu');
+      type('pocet');
+      log(F.total === 7 && cnt() === '1 z 7', `hledání: počet výskytů při čtení (${cnt()})`);
+      log(!window.CSS?.highlights || (CSS.highlights.get('find')?.size === 6 && CSS.highlights.get('find-current')?.size === 1), 'hledání: zvýraznění ve stránce');
+      const opt = (o) => document.querySelector(`#find-bar [data-opt="${o}"]`).click();
+      opt('accent'); const acc = F.total; opt('case'); const cas = F.total; opt('word'); const wrd = F.total; type('počet'); const exact = F.total;
+      opt('accent'); opt('case'); const word = F.total; opt('word');
+      log(acc === 1 && cas === 1 && wrd === 1 && exact === 3 && word === 6, `hledání: přepínače (${[acc, cas, wrd, exact, word]})`);
+      type('tajny'); await wait(100);
+      const c = document.getElementById('content');
+      log(F.total === 1 && document.querySelector('#doc details')?.open && c.scrollTop > 100, `hledání: otevře sbalenou odpověď a posune se k ní (${Math.round(c.scrollTop)}px)`);
+      type('pocet'); press('Enter', { shiftKey: true }); const back = F.index; press('Enter'); press('Enter');
+      log(F.total === 7 && [back, F.index].every((i) => i >= 0), `hledání: Enter a Shift+Enter (${back} → ${F.index})`);
+      type('nicnenajde'); log(cnt() === 'Nenalezeno' && F.total === 0, 'hledání: nenalezeno');
+      type('pocet'); await A.setMode('edit'); await wait(700);
+      log(F.total === 6 && document.querySelectorAll('.cm-find').length > 0, `hledání: v režimu psaní (${cnt()})`);
+      press('f', mod); await wait(100);
+      log(document.activeElement === inp && document.querySelectorAll('.cm-find-current').length === 1 && /^\d z 6$/.test(cnt()), `hledání: aktuální výskyt v editoru (${cnt()})`);
+      type('vypln'); document.getElementById('find-replace').value = 'Text'; document.querySelector('#find-bar [data-find="all"]').click(); await wait(300);
+      const txt = window.ZE.findText();
+      log(!/Výplň/.test(txt) && (txt.match(/Text odstavce/g) || []).length === 60 && cnt() === 'Nahrazeno 60×', `hledání: nahradit vše (${cnt()})`);
+      window.ZE.cmd('undo'); log(/Výplň/.test(window.ZE.findText()), 'hledání: nahrazení jde vrátit');
+      inp.focus(); press('Escape');
+      log(!F.isOpen && !document.querySelector('.cm-find') && document.activeElement.closest('#editor') != null, 'hledání: Esc zavře lištu');
+      await A.setMode('read'); await T.core.invoke('trash_path', { path: A.LIB.abs('Test hledání.md') }); await A.rescan();
+    }
     A.toggleFavorite('Test A.md');
     log(document.querySelector('#sb-list .ric.fav') != null, 'oblíbené');
     { // prohlížení fotky: sevření dvěma prsty nad obrázkem v poznámce ho otevře a přiblíží

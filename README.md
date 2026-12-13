@@ -15,6 +15,7 @@ Nainstalovaná aplikace **se aktualizuje sama**: při spuštění zkontroluje Gi
 ## Co umí
 
 - **Číst / Psát** (⌘E / Ctrl+E) – při psaní text vypadá hotově, značky Markdownu se ukážou jen na řádku s kurzorem
+- **hledání v poznámce** (⌘F / Ctrl+F) – počet výskytů, zvýraznění, přeskakování mezi nimi, celá slova, velikost písmen, háčky a čárky; při psaní i nahrazení. Ve všech poznámkách hledá pole vlevo (⌘L / Ctrl+L)
 - lišta formátování, nabídka **/**, barvy textu a zvýraznění, rámečky (tip, pozor, otázka se skrytou odpovědí…), tabulky, vzorce, kód, diagramy
 - odkazy `[[poznámka]]` s našeptáváním, zpětné odkazy a obsah v pravém panelu, přejmenování opraví odkazy všude
 - **kreslení** do poznámek i do obrázků (pero, zvýrazňovač, guma, tvary, barvy, mřížka) – kresby jsou SVG a dají se znovu upravit
